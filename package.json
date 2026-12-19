@@ -1,0 +1,71 @@
+{
+  "name": "egress-fetch",
+  "version": "0.1.0",
+  "description": "Zero-dependency SSRF-guarded, IP-pinning fetch-shaped HTTP/HTTPS client for Node.js with 128-bit IANA IPv4/IPv6 classification and per-hop redirect validation.",
+  "type": "module",
+  "license": "MIT",
+  "author": "Sina Estavi",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/SinaEstavi/egress-fetch.git"
+  },
+  "homepage": "https://sinaestavi.com/lab/",
+  "bugs": {
+    "url": "https://github.com/SinaEstavi/egress-fetch/issues"
+  },
+  "keywords": [
+    "ssrf",
+    "fetch",
+    "security",
+    "dns-rebinding",
+    "ip-pinning",
+    "nodejs",
+    "mcp",
+    "egress",
+    "zero-dependencies",
+    "typescript"
+  ],
+  "engines": {
+    "node": ">=22.13.0"
+  },
+  "bin": {
+    "egress-fetch": "./dist/cli.js"
+  },
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./testing": {
+      "types": "./dist/testing.d.ts",
+      "import": "./dist/testing.js"
+    }
+  },
+  "files": [
+    "dist",
+    "docs",
+    "fixtures",
+    "LICENSE",
+    "README.md",
+    "SKILL.md",
+    "agents.json",
+    "llms.txt",
+    "CITATION.cff",
+    "CHANGELOG.md"
+  ],
+  "scripts": {
+    "build": "tsc && node --input-type=module -e \"import { chmodSync } from 'node:fs'; chmodSync('dist/cli.js', 0o755);\"",
+    "typecheck": "tsc --noEmit",
+    "test": "npm run build && node --test tests/*.test.mjs",
+    "demo": "npm run build && node dist/cli.js demo",
+    "selftest": "npm run build && node dist/cli.js selftest",
+    "prepublishOnly": "npm run typecheck && npm test"
+  },
+  "dependencies": {},
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "typescript": "^7.0.2"
+  }
+}
