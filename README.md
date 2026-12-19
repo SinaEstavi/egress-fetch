@@ -55,7 +55,7 @@ Only `audit --resolve` looks up names. No audit sends HTTP. Each `--allow-port` 
 
 ## Library
 
-Build and run `npm pack` in this checkout, then install the resulting tarball in the consuming project with `npm install ./egress-fetch-0.1.0.tgz`.
+Build and run `npm pack` in this checkout, then install the resulting tarball in the consuming project with `npm install ./egress-fetch-0.1.1.tgz`.
 
 ```js
 import { auditUrl, classifyIp, createSafeFetch, EgressError } from 'egress-fetch';
@@ -86,13 +86,15 @@ export async function readText(url) {
 | --- | --- |
 | `safeFetch(url, init?, policy?)` | Promise of a Web Response. HTTP errors such as 404 are responses. Policy and transport failures reject with `EgressError`. |
 | `safeFetchDetailed(url, init?, policy?)` | Returns `{ response, finalUrl, redirects, hops, pinnedIps }`. Redirects is a count. Each hop includes URL, method, status and pinned IP. Use this for provenance. A constructed Response has no URL history. |
-| `createSafeFetch(policy?)` | Returns a fetch function. Explicit policy fields win over matching init fields. Keep policy and init trusted. Only the URL should come from untrusted input. |
+| `createSafeFetch(policy?)` | Set policy at construction. Since 0.1.1 the returned function rejects any per-call policy key, even one omitted at construction, with `EF_INVALID_OPTION` before URL parsing or DNS. |
 | `auditUrl(url, policy?)` | Synchronous URL and literal IP verdict. Returns `{ allowed, dnsPending, ... }`. Denials include a code and sometimes a range. |
 | `checkUrl(url, policy?)` | Asynchronous verdict with one DNS snapshot and a selected `pinnedIp` on success. Accepts a signal. Connects to no HTTP endpoint. |
 | `classifyIp(ip, policy?)` | Returns `{ allowed, family, normalized, range, embeddedV4? }`. Pass a bare address. Invalid addresses throw. |
 | `BLOCKED_RANGES`, `IANA_REGISTRY_AS_OF` | Frozen named CIDRs and the policy fixture date. IPv6 also requires membership in 2000::/3 by default. |
 
-Use an absolute URL string or `URL`. Pass the original string to check raw control characters before URL normalization. Init accepts `method`, `headers`, `body`, `signal`, `redirect` and policy fields. A string, Uint8Array, ArrayBuffer, URLSearchParams, Blob or FormData is buffered once via Web Request for replay. Streams fail with `EF_UNSUPPORTED_BODY`. Keep query strings and detailed hop data out of public logs.
+Use an absolute URL string or `URL`. Pass the original string to check raw control characters before URL normalization. Keep policy and request options trusted. Factory calls accept only `FetchInit` fields (`method`, `headers`, `body`, `signal`, `redirect`). Standalone `safeFetch` and `safeFetchDetailed` also accept policy fields in init.
+
+A string, Uint8Array, ArrayBuffer, URLSearchParams, Blob or FormData is buffered once via Web Request for replay. Streams fail with `EF_UNSUPPORTED_BODY`. Keep query strings and detailed hop data out of public logs.
 
 ### Policy defaults
 
@@ -100,7 +102,7 @@ Use an absolute URL string or `URL`. Pass the original string to check raw contr
 | --- | --- |
 | `httpsOnly`, `allowDowngrade` | Both false. Explicit HTTP is allowed. HTTPS → HTTP redirects fail with `EF_DOWNGRADE` unless explicitly permitted. |
 | `allowPorts` | [80, 443]. A supplied array replaces the defaults. `"any"` permits any valid nonzero port. |
-| `allowHosts`, `denyHosts` | Exact names or `*.suffix` for subdomains only. Case and a final dot are normalized for matching. Deny wins. Localhost, its subdomains and metadata.google.internal are always blocked. |
+| `allowHosts`, `denyHosts` | Exact names or `*.suffix` for subdomains only. Case and a final dot are normalized. Exact numeric hosts use URL normalization, so `127.1` matches `127.0.0.1`. Deny wins. Localhost, its subdomains and metadata.google.internal are always blocked. |
 | `family` | First address, or first matching 4 or 6. Every answer must pass even when selecting one family. No retries on a second address. |
 | `denyCidrs`, `allowCidrs` | Deny wins over explicit allow, then defaults apply. Allow entries match the outer address. IPv4 denies also apply to extracted mapped and NAT64 addresses. Broad exceptions can expose internal services. |
 | `allowPrivate`, `allowNat64Public` | Both false. The first allows RFC 1918 and IPv6 ULA, including any metadata within those ranges. The second allows 64:ff9b::/96 only with a public embedded IPv4 address. Mapped IPv6 is blocked by default. |
@@ -111,15 +113,17 @@ Use an absolute URL string or `URL`. Pass the original string to check raw contr
 
 ## Per-hop checks
 
-1. Parse and validate scheme, authority, host and port. Reject raw controls, credentials, IPv6 zones and URLs exceeding 8192 UTF-8 bytes. Reject Node environment-proxy mode (`NODE_USE_ENV_PROXY=1`, `true` or `--use-env-proxy`).
+1. Parse and validate scheme, authority, host and port. Reject raw controls, credentials, IPv6 zones and URLs exceeding 8192 UTF-8 bytes. Reject Node environment-proxy mode (`NODE_USE_ENV_PROXY=1` or `true`, or `--use-env-proxy` on the command line or in `NODE_OPTIONS`).
 2. Classify literals directly. Otherwise snapshot the system lookup once, accept 1–64 answers, reject any disallowed address and pin one normalized address. See the [policy sources](docs/claims.md).
 3. Use a new socket, fixed lookup and URL-derived Host. Verify the peer IP on connect or secureConnect before sending request bytes. TLS validates the original hostname or IP. Response headers are capped at 16384 bytes.
 4. Follow 301, 302, 303, 307 and 308 with one Location. Discard redirect bodies. POST on 301/302 and non-HEAD on 303 become GET without body or content headers. Repeat all checks.
-5. Decode single gzip, x-gzip, deflate or br encodings and remove stale length and encoding fields. Unknown or stacked encodings pass through unchanged. Limit any later decoding separately. HEAD, 204, 205 and 304 have null bodies. Protocol upgrades including 101 are rejected because Web Response requires status 200–599.
+5. Decode single gzip, x-gzip, zlib-wrapped deflate or br encodings and remove stale length and encoding fields. Raw deflate has no fallback and can fail with `EF_DECODE`. Unknown or stacked encodings such as `Content-Encoding: gzip, br` retain the encoded bytes and header. Limit any later decoding separately. HEAD, 204, 205 and 304 have null bodies. Protocol upgrades including 101 are rejected because Web Response requires status 200–599.
 
 ## Verification
 
-`npm run typecheck` and `npm test` cover policy, loopback HTTP/TLS, CLI and an offline tarball consumer. For test-only DNS and certificate fixtures, import `createTestClient({ resolver, ca }, policy)` from `egress-fetch/testing`. The resolver returns an array of `{ address, family }` records or a promise thereof. TLS identity validation stays enabled. Never trust the public loopback certificate outside tests.
+`npm run typecheck` and `npm test` cover policy, loopback HTTP/TLS, CLI and an offline tarball consumer.
+
+**Use `egress-fetch/testing` strictly for automated tests. Never import it in production.** `createTestClient({ resolver, ca }, policy)` can replace DNS and supply a private CA. Its fetch methods accept only `FetchInit`, and its `checkUrl` accepts only a per-call signal. The resolver returns an array of `{ address, family }` records or a promise thereof. TLS identity validation stays enabled. Never trust the public loopback certificate outside tests.
 
 [Public facts](docs/public-facts-sheet.md) · [Agent instructions](SKILL.md) · [Optional metadata](agents.json) · [Changelog](CHANGELOG.md)
 

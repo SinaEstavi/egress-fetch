@@ -1,6 +1,6 @@
 {
   "name": "egress-fetch",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Zero-dependency SSRF-guarded, IP-pinning fetch-shaped HTTP/HTTPS client for Node.js with 128-bit IANA IPv4/IPv6 classification and per-hop redirect validation.",
   "type": "module",
   "license": "MIT",
@@ -20,7 +20,6 @@
     "dns-rebinding",
     "ip-pinning",
     "nodejs",
-    "mcp",
     "egress",
     "zero-dependencies",
     "typescript"

@@ -5,6 +5,9 @@ import test from 'node:test';
 
 const read = path => readFileSync(path,'utf8');
 const cli = (args, expected = 0, flags = []) => {
+  if (args[0] === 'selftest' && process.env.EGRESS_FETCH_TEST_TRANSPORT === 'socketpair') {
+    flags = ['--import', './tests/socketpair.mjs', ...flags];
+  }
   const r = spawnSync(process.execPath, [...flags, 'dist/cli.js', ...args], { encoding: 'utf8', timeout: 15000 });
   assert.ifError(r.error);
   assert.equal(r.status, expected, [args.join(' '), r.stdout, r.stderr].join('\n'));

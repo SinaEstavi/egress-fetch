@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { auditUrl, checkUrl, createSafeFetch, EgressError, safeFetch } from 'egress-fetch';
+import { auditUrl, checkUrl, createSafeFetch, EgressError, POLICY_KEYS, safeFetch } from 'egress-fetch';
 import { createTestClient, pinnedLookup, verifyPeer } from 'egress-fetch/testing';
 
 const host = 'https://a.test/';
@@ -43,6 +43,20 @@ test('exact and wildcard hostname policy, IDNA, trailing dots, deny precedence a
   assert(!auditUrl(host, { allowHosts: ['*'] }).allowed);
 });
 
+test('host lists match numeric IPv4 entries against the canonical URL host', () => {
+  for (const [entry, address] of [
+    ['0x8.8.8.8', '8.8.8.8'], ['010.0.0.1', '8.0.0.1'], ['127.1', '127.0.0.1'], ['2130706433', '127.0.0.1'],
+  ]) {
+    const url = 'https://' + address;
+    const policy = { allowHosts: [entry], allowCidrs: [address + '/32'] };
+    assert.equal(auditUrl(url, policy).allowed, true, entry);
+    assert.equal(auditUrl(url, { ...policy, denyHosts: [entry] }).code, 'EF_BLOCKED_HOST', entry);
+  }
+  assert.equal(auditUrl(host, { denyHosts: ['*.127.1'] }).code, 'EF_INVALID_OPTION');
+  assert.equal(auditUrl('https://8.8.8.8', { family: 6 }).code, 'EF_BLOCKED_IP');
+  assert.equal(auditUrl('https://[' + v6.address + ']', { family: 4 }).code, 'EF_BLOCKED_IP');
+});
+
 test('IP literals never invoke DNS, including blocked and canonicalized literals', async () => {
   let calls = 0;
   const client = createTestClient({ resolver: () => { calls++; return [local]; } });
@@ -54,23 +68,23 @@ test('IP literals never invoke DNS, including blocked and canonicalized literals
 
 test('one DNS snapshot, answer boundaries, failure redaction and requested family', async () => {
   let calls = 0;
-  const client = createTestClient({ resolver: name => {
+  const resolver = name => {
     assert.equal(name, 'a.test');
     calls++;
     return [v6, v4];
-  } });
-  assert.equal((await client.checkUrl(host, { family: 4 })).pinnedIp, v4.address);
+  };
+  assert.equal((await createTestClient({ resolver }, { family: 4 }).checkUrl(host)).pinnedIp, v4.address);
   assert.equal(calls, 1);
-  assert.equal((await client.checkUrl(host)).pinnedIp, v6.address);
-  const answers = entries => createTestClient({ resolver: () => entries });
+  assert.equal((await createTestClient({ resolver }).checkUrl(host)).pinnedIp, v6.address);
+  const answers = (entries, policy) => createTestClient({ resolver: () => entries }, policy);
   assert.equal((await answers(Array(64).fill(v4)).checkUrl(host)).pinnedIp, v4.address);
   for (const [records, code] of [
     [[], 'EF_DNS_EMPTY'], [Array(65).fill(v4), 'EF_DNS_FAIL'], [[{ ...v4, family: 6 }], 'EF_DNS_FAIL'],
     [[{ address: 'bad', family: 6 }], 'EF_DNS_FAIL'], [[v4, local], 'EF_BLOCKED_IP'],
     [[v4, { address: '::ffff:127.0.0.1', family: 6 }], 'EF_BLOCKED_IP'],
     [[{ address: 'fe80::1%en0', family: 6 }], 'EF_BLOCKED_IP'],
-  ]) await assert.rejects(answers(records).safeFetch(host, { family: 4 }), { code });
-  assert.equal((await answers([v4]).checkUrl(host, { family: 6 })).code, 'EF_DNS_FAIL');
+  ]) await assert.rejects(answers(records, { family: 4 }).safeFetch(host), { code });
+  assert.equal((await answers([v4], { family: 6 }).checkUrl(host)).code, 'EF_DNS_FAIL');
   await assert.rejects(createTestClient({ resolver: () => { throw Error('private'); } }).safeFetch(host),
     { code: 'EF_DNS_FAIL', message: 'EF_DNS_FAIL' });
 });
@@ -100,8 +114,8 @@ test('pinned lookup freezes the answer and verifies host in both callback modes'
 });
 
 test('total deadline and abort cover unresolved DNS, before network activity', async () => {
-  const client = createTestClient({ resolver: () => new Promise(() => {}) });
-  await assert.rejects(client.safeFetch(host, { timeoutMs: 25 }), { code: 'EF_TIMEOUT' });
+  const client = createTestClient({ resolver: () => new Promise(() => {}) }, { timeoutMs: 25 });
+  await assert.rejects(client.safeFetch(host), { code: 'EF_TIMEOUT' });
   const controller = new AbortController();
   const result = client.safeFetch(host, { signal: controller.signal });
   setTimeout(() => controller.abort(), 10);
@@ -111,6 +125,7 @@ test('total deadline and abort cover unresolved DNS, before network activity', a
 
 test('proxy environment and argv fail before resolution', async () => {
   const original = process.env.NODE_USE_ENV_PROXY;
+  const options = process.env.NODE_OPTIONS;
   const argv = process.execArgv;
   try {
     for (const value of ['1', 'tRUe']) {
@@ -118,22 +133,56 @@ test('proxy environment and argv fail before resolution', async () => {
       await assert.rejects(safeFetch(host), { code: 'EF_PROXY_UNSUPPORTED' });
     }
     delete process.env.NODE_USE_ENV_PROXY;
+    for (const value of ['--use-env-proxy', '--trace-warnings --use-env-proxy=true --no-warnings',
+      '"--use-env-proxy"', '--use-env-proxy=0']) {
+      process.env.NODE_OPTIONS = value;
+      await assert.rejects(safeFetch('invalid'), { code: 'EF_PROXY_UNSUPPORTED' });
+    }
+    process.env.NODE_OPTIONS = '--use-env-proxy-extra --title=--use-env-proxy';
+    assert.equal(auditUrl(host).allowed, true);
     for (const flag of ['--use-env-proxy', '--use-env-proxy=true']) {
       process.execArgv = [...argv, flag];
       await assert.rejects(safeFetch(host), { code: 'EF_PROXY_UNSUPPORTED' });
     }
   } finally {
     process.execArgv = argv;
+    if (options === undefined) delete process.env.NODE_OPTIONS;
+    else process.env.NODE_OPTIONS = options;
     if (original === undefined) delete process.env.NODE_USE_ENV_PROXY;
     else process.env.NODE_USE_ENV_PROXY = original;
   }
 });
 
-test('production callers cannot inject transports and fixed factory policy takes precedence', async () => {
+test('factory clients reject all own policy keys before parsing URLs or resolving hosts', async () => {
+  let calls = 0;
+  const invalid = { code: 'EF_INVALID_OPTION', message: 'Factory clients do not accept per-call policy overrides' };
+  for (const policy of [{}, { allowHosts: ['api.example.com'] }]) {
+    const fixed = createSafeFetch(policy);
+    const client = createTestClient({ resolver: () => { calls++; return []; } }, policy);
+    for (const send of [fixed, client.safeFetch, client.safeFetchDetailed, client.checkUrl]) {
+      for (const init of [{ allowCidrs: ['169.254.0.0/16'] }, { allowPorts: 'any' },
+        { allowDowngrade: true }, { allowPrivate: true }, { allowHosts: ['api.example.com'] }]) {
+        await assert.rejects(send('https://localhost/', init), invalid);
+      }
+      for (const key of POLICY_KEYS) {
+        await assert.rejects(send('invalid', { [key]: undefined }), invalid);
+        const hidden = Object.defineProperty({}, key, { get: () => assert.fail('read ' + key) });
+        await assert.rejects(send('https://api.example.com/', hidden), invalid);
+      }
+      for (const key of ['resolver', 'ca', 'rejectUnauthorized', 'unknown', Symbol('hook')]) {
+        await assert.rejects(send('invalid', { [key]: true }), { code: 'EF_INVALID_OPTION' });
+      }
+    }
+    await assert.rejects(fixed('http://169.254.169.254/', { method: 'GET' }),
+      { code: policy.allowHosts ? 'EF_BLOCKED_HOST' : 'EF_BLOCKED_IP' });
+  }
+  assert.equal(calls, 0);
+});
+
+test('production callers cannot inject transports and invalid standalone options fail', async () => {
   let touched = false;
   const options = { resolver: () => { touched = true; return [v4]; }, ca: 'unused', rejectUnauthorized: false };
-  const fixed = createSafeFetch({ allowHosts: ['x.test'] });
-  await assert.rejects(fixed(host, { ...options, allowHosts: ['a.test'] }),
+  await assert.rejects(safeFetch(host, { ...options, allowHosts: ['x.test'] }),
     error => error instanceof EgressError && error.code === 'EF_BLOCKED_HOST');
   assert.equal(touched, false);
   for (const init of [{ maxRedirects: -1 }, { maxResponseBytes: NaN }, { timeoutMs: 0 },

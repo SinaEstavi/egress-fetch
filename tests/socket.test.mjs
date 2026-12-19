@@ -1,12 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Agent } from 'node:http';
-import { gzipSync, deflateSync, brotliCompressSync } from 'node:zlib';
+import { gzipSync, deflateSync, deflateRawSync, brotliCompressSync } from 'node:zlib';
 import { safeFetch } from 'egress-fetch';
 import { createTestClient } from 'egress-fetch/testing';
 import { startLoopback, loopback, testPolicy } from '../dist/loopback.js';
 
-test('HTTP and TLS loopback integration', async t => {
+const paired = process.env.EGRESS_FETCH_TEST_TRANSPORT === 'socketpair';
+if (paired) await import('./socketpair.mjs');
+
+test(paired ? 'HTTP and TLS socket-pair integration' : 'HTTP and TLS loopback integration', async t => {
   const received = [];
   const data = Buffer.from('A'.repeat(128 * 1024));
   const encoders = { gzip: gzipSync, 'x-gzip': gzipSync, deflate: deflateSync, br: brotliCompressSync };
@@ -52,6 +55,8 @@ test('HTTP and TLS loopback integration', async t => {
         return;
       }
       case 'bad-encoding': return res.writeHead(200, { 'content-encoding': 'gzip' }).end('broken');
+      case 'stacked': return res.writeHead(200, { 'content-encoding': 'gzip, br' }).end('wire');
+      case 'raw': return res.writeHead(200, { 'content-encoding': 'deflate' }).end(deflateRawSync(data));
       case 'unknown': return res.writeHead(200, { 'content-encoding': 'custom' }).end('wire');
       case 'plain': return res.end(data);
       default: res.end(JSON.stringify(item));
@@ -60,7 +65,8 @@ test('HTTP and TLS loopback integration', async t => {
   t.after(() => lab.close());
   const { a, b, tls, safeFetch: get, safeFetchDetailed: detailed, ca } = lab;
   const headers = { authorization: 'a', cookie: 'b', 'proxy-authorization': 'c', 'X-Api': 'd', 'X-Other': 'e' };
-  const credentials = { headers, sensitiveHeaders: ['X-API'] };
+  const credentials = { headers };
+  const protectedClient = lab.withPolicy({ sensitiveHeaders: ['X-API'] });
 
   await t.test('DNS pinning, peer, URL-derived Host, request framing and path', async () => {
     let calls = 0;
@@ -118,7 +124,7 @@ test('HTTP and TLS loopback integration', async t => {
     assert.equal(calls, 2);
     for (const path of ['/blocked','/literal']) await assert.rejects(get(a + path), { code: 'EF_BLOCKED_IP' });
     await assert.rejects(get(a + '/scheme'), { code: 'EF_SCHEME' });
-    await assert.rejects(get(a + '/cross', { denyHosts: ['b.test'] }), { code: 'EF_BLOCKED_HOST' });
+    await assert.rejects(lab.withPolicy({ denyHosts: ['b.test'] }).safeFetch(a + '/cross'), { code: 'EF_BLOCKED_HOST' });
     const client2 = createTestClient({ resolver: () => [loopback] },
       { allowPorts: [lab.port], allowCidrs: testPolicy.allowCidrs });
     await assert.rejects(client2.safeFetch(a + '/port'), { code: 'EF_PORT' });
@@ -126,7 +132,7 @@ test('HTTP and TLS loopback integration', async t => {
 
   await t.test('loop cap, manual, error, invalid Location, upgrade and invalid status', async () => {
     const start = received.length;
-    await assert.rejects(get(a + '/cycle', { maxRedirects: 2 }), { code: 'EF_TOO_MANY_REDIRECTS' });
+    await assert.rejects(lab.withPolicy({ maxRedirects: 2 }).safeFetch(a + '/cycle'), { code: 'EF_TOO_MANY_REDIRECTS' });
     assert.equal(received.length - start, 3);
     const manual = await get(a + '/302', { redirect: 'manual' });
     assert.equal(manual.status, 302);
@@ -141,21 +147,28 @@ test('HTTP and TLS loopback integration', async t => {
 
   await t.test('downgrade is denied by default and opt-in strips credentials', async () => {
     await assert.rejects(get(tls + '/down'), { code: 'EF_DOWNGRADE' });
-    const r = await get(tls + '/down', { ...credentials, allowDowngrade: true });
+    const r = await lab.withPolicy({ allowDowngrade: true }).safeFetch(tls + '/down', credentials);
     assert.equal((await r.json()).headers.authorization, undefined);
   });
 
   await t.test('same origin keeps secrets, cross-origin strips them permanently', async () => {
-    const same = await (await get(a + '/302', credentials)).json();
+    const same = await (await protectedClient.safeFetch(a + '/302', credentials)).json();
     for (const [name, value] of Object.entries(headers)) assert.equal(same.headers[name.toLowerCase()], value);
     for (const path of ['/cross', '/return']) {
-      const info = await detailed(a + path, credentials);
+      const info = await protectedClient.safeFetchDetailed(a + path, credentials);
       assert.equal(info.redirects, path === '/return' ? 2 : 1);
       assert.equal(info.finalUrl, (path === '/return' ? a : b) + '/echo');
       assert.equal(info.hops.length, info.redirects + 1);
       const msg = await info.response.json();
       for (const key of ['authorization','cookie','proxy-authorization','x-api']) assert.equal(msg.headers[key], undefined);
       assert.equal(msg.headers['x-other'], 'e');
+    }
+  });
+
+  await t.test('duplicate request cookies use a semicolon and stay stripped on origin change', async () => {
+    for (const headers of [[['Cookie', 'a=1'], ['cookie', 'b=2']], { Cookie: 'a=1', cookie: 'b=2' }]) {
+      assert.equal((await (await get(a + '/302', { headers })).json()).headers.cookie, 'a=1; b=2');
+      assert.equal((await (await get(a + '/cross', { headers })).json()).headers.cookie, undefined);
     }
   });
 
@@ -192,7 +205,7 @@ test('HTTP and TLS loopback integration', async t => {
 
   await t.test('gzip, x-gzip, deflate, br, unknown and invalid encoding', async () => {
     for (const encoding of Object.keys(encoders)) {
-      const res = await get(a + '/' + encoding, { maxResponseBytes: data.length });
+      const res = await lab.withPolicy({ maxResponseBytes: data.length }).safeFetch(a + '/' + encoding);
       assert.equal(res.headers.get('content-encoding'), null);
       assert.equal(res.headers.get('content-length'), null);
       assert.deepEqual(Buffer.from(await res.arrayBuffer()), data);
@@ -200,14 +213,18 @@ test('HTTP and TLS loopback integration', async t => {
     const raw = await get(a + '/unknown');
     assert.equal(raw.headers.get('content-encoding'), 'custom');
     assert.equal(await raw.text(), 'wire');
+    const stacked = await get(a + '/stacked');
+    assert.equal(stacked.headers.get('content-encoding'), 'gzip, br');
+    assert.equal(await stacked.text(), 'wire');
+    await assert.rejects(get(a + '/raw'), { code: 'EF_DECODE' });
     await assert.rejects(get(a + '/bad-encoding'), { code: 'EF_DECODE' });
   });
 
   await t.test('wire and decoded limits apply independently and abort on overflow', async () => {
-    await assert.rejects(get(a + '/plain', { maxEncodedBytes: data.length - 1 }), { code: 'EF_BODY_TOO_LARGE' });
-    await assert.rejects(get(a + '/gzip', { maxEncodedBytes: 8 }), { code: 'EF_BODY_TOO_LARGE' });
+    await assert.rejects(lab.withPolicy({ maxEncodedBytes: data.length - 1 }).safeFetch(a + '/plain'), { code: 'EF_BODY_TOO_LARGE' });
+    await assert.rejects(lab.withPolicy({ maxEncodedBytes: 8 }).safeFetch(a + '/gzip'), { code: 'EF_BODY_TOO_LARGE' });
     for (const key of Object.keys(encoders)) {
-      await assert.rejects(get(a + '/' + key, { maxResponseBytes: 1024 }), { code: 'EF_BODY_TOO_LARGE' });
+      await assert.rejects(lab.withPolicy({ maxResponseBytes: 1024 }).safeFetch(a + '/' + key), { code: 'EF_BODY_TOO_LARGE' });
     }
   });
 
@@ -217,14 +234,14 @@ test('HTTP and TLS loopback integration', async t => {
       calls++;
       await new Promise(resolve => setTimeout(resolve, 80));
       return [loopback];
-    } }, testPolicy);
-    await assert.rejects(client.safeFetch(a + '/302', { timeoutMs: 135 }), { code: 'EF_TIMEOUT' });
+    } }, { ...testPolicy, timeoutMs: 135 });
+    await assert.rejects(client.safeFetch(a + '/302'), { code: 'EF_TIMEOUT' });
     assert.equal(calls, 2);
   });
 
   await t.test('headers timer, streaming deadline and user cancellation', async () => {
-    await assert.rejects(get(a + '/delay', { headersTimeoutMs: 50 }), { code: 'EF_TIMEOUT' });
-    await assert.rejects(get(a + '/drip', { timeoutMs: 70 }), { code: 'EF_TIMEOUT' });
+    await assert.rejects(lab.withPolicy({ headersTimeoutMs: 50 }).safeFetch(a + '/delay'), { code: 'EF_TIMEOUT' });
+    await assert.rejects(lab.withPolicy({ timeoutMs: 70 }).safeFetch(a + '/drip'), { code: 'EF_TIMEOUT' });
     await assert.rejects(get(a + '/drip', { signal: AbortSignal.timeout(70) }), { code: 'EF_ABORTED' });
   });
 

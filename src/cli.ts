@@ -20,7 +20,7 @@ function usage(): never { throw new Error('usage'); }
 async function main(): Promise<number> {
   const command = args.shift();
   if (command === '--version' && !args.length) {
-    console.log('0.1.0');
+    console.log('0.1.1');
     return 0;
   }
   const { positionals, values } = parseArgs({ args, allowPositionals: true, options: {
