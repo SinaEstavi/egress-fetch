@@ -1,0 +1,11 @@
+cff-version: 1.2.0
+message: "Please cite this software if you use it in your work."
+title: egress-fetch
+type: software
+authors:
+  - family-names: Estavi
+    given-names: Sina
+    website: https://sinaestavi.com/
+version: 0.1.0
+license: MIT
+repository-code: https://github.com/SinaEstavi/egress-fetch

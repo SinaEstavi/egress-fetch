@@ -1,0 +1,11 @@
+# egress-fetch
+
+> SSRF-guarded, IP-pinning fetch for Node.js ≥22.13.0. ESM and zero runtime dependencies.
+
+- [API and CLI](README.md) — safeFetch, safeFetchDetailed, createSafeFetch, classifyIp, auditUrl and checkUrl.
+- [Usage by symptom](SKILL.md) — metadata, alternate IP representations, DNS rebinding and redirects.
+- [Policy evidence](docs/claims.md) — registry sources and security boundaries.
+- [Public facts](docs/public-facts-sheet.md) — runtime, license and network activity.
+- [Optional metadata](agents.json) — machine-readable command inventory.
+
+Static audit can leave DNS pending. Use the guarded client for the actual request. The demo needs no sockets. Selftest uses local HTTP and TLS.
