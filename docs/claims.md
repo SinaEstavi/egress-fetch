@@ -14,6 +14,7 @@ The labels and decisions are package policy. The fixture separates nested alloca
 
 - `tests/ip.test.mjs` compares the fixture and random values with separate IPv4 and IPv6 Node BlockLists. The IPv6 mapped prefix would match plain IPv4 in a combined list.
 - `tests/policy.test.mjs` covers URL normalization, DNS answer limits, pin selection, aborts and proxy configuration.
-- `tests/socket.test.mjs` needs TCP loopback access. It exercises local HTTP and certificate-verified TLS, redirect policy, header stripping, request replay, deadlines and body limits. A simulated wrong peer tests the pre-write rejection path.
+- `tests/socket.test.mjs` uses TCP loopback by default. It exercises local HTTP and certificate-verified TLS, redirect policy, header stripping, request replay, deadlines and body limits. A simulated wrong peer tests the pre-write rejection path.
+- Where TCP listeners are unavailable, `EGRESS_FETCH_TEST_TRANSPORT=socketpair npm test` runs the HTTP and TLS fixtures over local socket pairs with simulated peer addresses. This mode cannot verify TCP connection setup or actual peer addresses. CI uses TCP.
 - `tests/cli.test.mjs` and `tests/pack.test.mjs` check command behavior, documentation and package contents. The CLI selftest uses local sockets. Its test certificate is public and reproducible.
 - The client cannot establish that a public address is safe in a particular routing domain. Operators must account for split DNS, custom translation prefixes, transparent intermediaries, service-specific public endpoints and downstream processing. Use an explicit hostname allowlist where possible.

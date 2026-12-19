@@ -7,6 +7,17 @@ import { asError, EgressError } from './errors.js';
 export type FetchInit = Pick<RequestInit, 'body' | 'method' | 'headers' | 'signal' | 'redirect'>;
 export interface Payload { method: string; headers: Headers; bytes: Buffer | null }
 
+function requestHeaders(input: NonNullable<FetchInit['headers']>) {
+  if (input instanceof Headers || (!Array.isArray(input) && Symbol.iterator in input)) return input;
+  const entries = Array.isArray(input) ? input :
+    Object.entries(input).map(([name, value]): [string, string] => [name, String(value)]);
+  const headers = new Headers(entries);
+  // Keep commas inside a single value intact. Only join distinct Cookie fields.
+  const cookies = entries.filter(([name]) => name.toLowerCase() === 'cookie');
+  if (cookies.length > 1) headers.set('cookie', cookies.map(([, value]) => value.trim()).join('; '));
+  return headers;
+}
+
 export async function prepare(url: URL, init: FetchInit, limit: number, signal: AbortSignal): Promise<Payload> {
   const { body, method, headers } = init;
   if (body != null && typeof body !== 'string' && !(body instanceof Uint8Array) &&
@@ -19,7 +30,7 @@ export async function prepare(url: URL, init: FetchInit, limit: number, signal: 
   if (size > limit) throw new EgressError('EF_BODY_TOO_LARGE');
   try {
     const request = new Request(url, {
-      ...(method !== undefined && { method }), ...(headers !== undefined && { headers }),
+      ...(method !== undefined && { method }), ...(headers !== undefined && { headers: requestHeaders(headers) }),
       ...(body != null && { body }),
     });
     const h = request.headers;

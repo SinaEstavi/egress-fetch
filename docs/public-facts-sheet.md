@@ -1,4 +1,4 @@
-# egress-fetch 0.1.0
+# egress-fetch 0.1.1
 
 | Property | Value |
 | --- | --- |

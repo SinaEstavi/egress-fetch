@@ -8,9 +8,11 @@ export type EgressCode =
 
 export class EgressError extends Error {
   override name = 'EgressError';
-  constructor(readonly code: EgressCode, readonly range?: string) {
+  readonly range?: string;
+  constructor(readonly code: EgressCode, detail?: string) {
     super(code === 'EF_UNSUPPORTED_BODY' ? 'EF_UNSUPPORTED_BODY (use a replayable body, streams are unsupported)' :
-      range ? `${code} (${range})` : code);
+      code === 'EF_INVALID_OPTION' && detail ? detail : detail ? `${code} (${detail})` : code);
+    if (code === 'EF_BLOCKED_IP' && detail) this.range = detail;
   }
 }
 

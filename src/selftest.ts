@@ -111,11 +111,15 @@ async function socketVectors(check: Check) {
         assert.equal(await res.text(), path === '/same' ? 'test|a=b' : '|');
       });
     }
-    await check('decoded cap', () => assert.rejects(get(a + '/bomb', { maxResponseBytes: 512 }), { code: 'EF_BODY_TOO_LARGE' }));
-    await check('wire cap', () => assert.rejects(get(a, { maxEncodedBytes: 1 }), { code: 'EF_BODY_TOO_LARGE' }));
-    await check('request cap', () => assert.rejects(get(a, { method: 'POST', body: 'ok', maxRequestBodyBytes: 1 }),
+    await check('decoded cap', () => assert.rejects(
+      lab.withPolicy({ maxResponseBytes: 512 }).safeFetch(a + '/bomb'), { code: 'EF_BODY_TOO_LARGE' }));
+    await check('wire cap', () => assert.rejects(
+      lab.withPolicy({ maxEncodedBytes: 1 }).safeFetch(a), { code: 'EF_BODY_TOO_LARGE' }));
+    await check('request cap', () => assert.rejects(
+      lab.withPolicy({ maxRequestBodyBytes: 1 }).safeFetch(a, { method: 'POST', body: 'ok' }),
       { code: 'EF_BODY_TOO_LARGE' }));
-    await check('slow headers', () => assert.rejects(get(a + '/slow', { headersTimeoutMs: 50 }), { code: 'EF_TIMEOUT' }));
+    await check('slow headers', () => assert.rejects(
+      lab.withPolicy({ headersTimeoutMs: 50 }).safeFetch(a + '/slow'), { code: 'EF_TIMEOUT' }));
     for (const code of [204, 304]) {
       await check('null ' + code, async () => {
         const res = await get(a + '/' + code);

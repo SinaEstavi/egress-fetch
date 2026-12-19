@@ -1,6 +1,5 @@
 import { lookup } from 'node:dns/promises';
 import { isIP } from 'node:net';
-import { domainToASCII } from 'node:url';
 import { bound, withDeadline } from './deadline.js';
 import { EgressError, asError, type EgressCode } from './errors.js';
 import { classifier, type IpPolicy } from './ip.js';
@@ -21,6 +20,14 @@ export interface Policy extends IpPolicy {
   maxResponseBytes?: number;
 }
 
+// Keep the runtime fence exhaustive when Policy or IpPolicy changes.
+export const POLICY_KEYS: ReadonlySet<string> = new Set(Object.keys({
+  allowPrivate: true, allowCidrs: true, denyCidrs: true, allowNat64Public: true,
+  allowHosts: true, denyHosts: true, allowPorts: true, httpsOnly: true, allowDowngrade: true,
+  maxRedirects: true, maxResponseBytes: true, maxEncodedBytes: true, maxRequestBodyBytes: true,
+  timeoutMs: true, headersTimeoutMs: true, sensitiveHeaders: true, family: true,
+} satisfies Record<keyof Policy, true>));
+
 export interface Address { readonly address: string; readonly family: number }
 export type Resolver = (host: string) => readonly Address[] | Promise<readonly Address[]>;
 export type Pin = Readonly<{ address: string; family: 4 | 6 }>;
@@ -32,7 +39,9 @@ export type Audit =
 
 export function checkProxy() {
   const env = process.env.NODE_USE_ENV_PROXY;
+  const options = process.env.NODE_OPTIONS?.replaceAll('"', '') ?? '';
   if (env === '1' || env?.toLowerCase() === 'true' ||
+    /(?:^|\s)--use-env-proxy(?:=|\s|$)/.test(options) ||
     process.execArgv.some(a => a === '--use-env-proxy' || a.startsWith('--use-env-proxy='))) {
     throw new EgressError('EF_PROXY_UNSUPPORTED');
   }
@@ -54,10 +63,14 @@ function patterns(entries: readonly string[] | undefined) {
       const canonical = isIP(key) === 6 ? hostKey(new URL(`http://[${key}]`).hostname) : key;
       return (name: string) => canonical === name;
     }
-    const suffix = hostKey(domainToASCII(value));
-    if (!suffix || /[\s*%:/?#@\\\[\]]/.test(value) || !validName(suffix)) {
+    if (!value || /[\s*%:/?#@\\\[\]]/.test(value)) {
       throw new EgressError('EF_INVALID_OPTION');
     }
+    // Use the same IDNA and numeric IPv4 normalization as the destination URL.
+    let suffix: string;
+    try { suffix = hostKey(new URL(`http://${value}`).hostname); }
+    catch { throw new EgressError('EF_INVALID_OPTION'); }
+    if (!validName(suffix) || (glob && isIP(suffix))) throw new EgressError('EF_INVALID_OPTION');
     return (name: string) => glob ? name.endsWith('.' + suffix) && !isIP(name) : name === suffix;
   });
 }
@@ -125,7 +138,7 @@ export function compilePolicy(opts: Policy) {
     }
     if (literal) {
       const pin = address(host);
-      if (family && pin.family !== family) throw new EgressError('EF_DNS_FAIL');
+      if (family && pin.family !== family) throw new EgressError('EF_BLOCKED_IP');
     }
     return { url, port, host, literal };
   }
@@ -167,7 +180,7 @@ export function auditUrl(input: UrlInput, opts: Policy = {}): Audit {
   } catch (error) { return denied(error); }
 }
 
-export async function check(input: UrlInput, opts: Policy & { signal?: AbortSignal }, resolver?: Resolver): Promise<Audit> {
+export async function check(input: UrlInput, opts: Policy & { signal?: AbortSignal | null }, resolver?: Resolver): Promise<Audit> {
   try {
     checkProxy();
     const policy = compilePolicy(opts);

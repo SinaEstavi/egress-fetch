@@ -2,7 +2,7 @@ import type { IncomingMessage } from 'node:http';
 import { prepare, webResponse, type FetchInit, type Payload } from './body.js';
 import { bound, withDeadline } from './deadline.js';
 import { asError, EgressError } from './errors.js';
-import { checkProxy, compilePolicy, parseUrl, type Policy, type Resolver, type UrlInput } from './policy.js';
+import { checkProxy, compilePolicy, parseUrl, POLICY_KEYS, type Policy, type Resolver, type UrlInput } from './policy.js';
 import { connect } from './transport.js';
 
 export type EgressInit = FetchInit & Policy;
@@ -15,6 +15,29 @@ export interface DetailedResponse {
   pinnedIps: string[];
 }
 export interface TestHooks { resolver?: Resolver; ca?: string | Buffer }
+
+const fetchKeys = new Set(Object.keys({
+  method: true, headers: true, body: true, signal: true, redirect: true,
+} satisfies Record<keyof FetchInit, true>));
+
+export function factoryInit(init: FetchInit, policy: Policy, checkOnly = false) {
+  if (!init || typeof init !== 'object') throw new EgressError('EF_INVALID_OPTION');
+  const keys = Reflect.ownKeys(init);
+  for (const key of POLICY_KEYS) {
+    if (Object.hasOwn(init, key) || keys.includes(key)) {
+      throw new EgressError('EF_INVALID_OPTION', 'Factory clients do not accept per-call policy overrides');
+    }
+  }
+  for (const key of keys) {
+    if (typeof key !== 'string' || !fetchKeys.has(key) || (checkOnly && key !== 'signal')) {
+      throw new EgressError('EF_INVALID_OPTION');
+    }
+  }
+  // Copy only validated keys. A second spread of init could observe different keys.
+  const request: FetchInit = Object.fromEntries(keys.map(key => [key, init[key as keyof FetchInit]]));
+  return { ...request, ...policy };
+}
+
 const defaultBytes = 10 * 1024 * 1024;
 const redirectStatuses = new Set([301, 302, 303, 307, 308]);
 

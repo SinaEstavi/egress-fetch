@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { once } from 'node:events';
 import * as http from 'node:http';
 import * as https from 'node:https';
+import type { Policy } from './policy.js';
 import { createTestClient } from './testing.js';
 
 export const loopback = { address: '127.0.0.1', family: 4 } as const;
@@ -38,11 +39,11 @@ export async function startLoopback(handler: http.RequestListener) {
     const port = await listen(plain);
     const tlsPort = await listen(secure);
     const hosts: string[] = [];
-    const client = createTestClient({ ca, resolver: host => {
+    const withPolicy = (policy: Policy) => createTestClient({ ca, resolver: host => {
       hosts.push(host);
       return [host === 'blocked.test' ? { address: '10.0.0.1', family: 4 } : loopback];
-    } }, testPolicy);
-    return { ...client, hosts, port, tlsPort, ca, close,
+    } }, { ...testPolicy, ...policy });
+    return { ...withPolicy({}), withPolicy, hosts, port, tlsPort, ca, close,
       a: `http://a.test:${port}`, b: `http://b.test:${port}`, tls: `https://a.test:${tlsPort}` };
   } catch (error) {
     close();

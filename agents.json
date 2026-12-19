@@ -2,7 +2,7 @@
   "name": "egress-fetch",
   "optional": true,
   "description": "Optional discovery metadata for the Node.js SSRF-guarded HTTP and HTTPS client.",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "runtime": "node >=22.13.0",
   "instructions": "SKILL.md",
   "offline": ["egress-fetch demo --json", "egress-fetch audit <url> --json", "egress-fetch classify <ip> --json"],
