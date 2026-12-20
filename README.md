@@ -127,4 +127,16 @@ A string, Uint8Array, ArrayBuffer, URLSearchParams, Blob or FormData is buffered
 
 [Public facts](docs/public-facts-sheet.md) · [Agent instructions](SKILL.md) · [Optional metadata](agents.json) · [Changelog](CHANGELOG.md)
 
-by Sina Estavi · sinaestavi.com
+---
+
+## Companion Lab, Browser Tool & Podcast
+
+![egress-fetch architecture blueprint](docs/architecture-blueprint.webp)
+
+- **7-Asset Learning Hub (video explainer, 13-slide deck, quiz, flashcards & study guide):** [sinaestavi.com/lab/egress-fetch/](https://sinaestavi.com/lab/egress-fetch/)
+- **Zero-Backend Browser Tool (128-bit SSRF IPv4/IPv6 classifier, strict `connect-src 'none'`):** [sinaestavi.com/lab/tools/ssrf-ip-classifier/](https://sinaestavi.com/lab/tools/ssrf-ip-classifier/)
+- **Engineering Monograph (Paper #13):** [English](https://sinaestavi.com/lab/research/pinned-ip-ssrf-guarded-fetch-nodejs/) · [Persian (فارسی)](https://sinaestavi.com/lab/fa/research/pinned-ip-ssrf-guarded-fetch-nodejs/)
+- **Podcast Deep Dive:** [English Episode #8](https://sinaestavi.com/podcast/pinned-ip-ssrf-guarded-fetch-nodejs/)
+- **Standalone Agent Skill:** [sinaestavi.com/lab/skills/egress-fetch.md](https://sinaestavi.com/lab/skills/egress-fetch.md)
+
+*by Sina Estavi · [sinaestavi.com](https://sinaestavi.com/)*
